@@ -1,3 +1,20 @@
+/*
+ * Browsing: the main process (window, tabs' web pages, downloads, permissions, ad blocker, VPN, updates, home screen data).
+ *
+ * Sections, in order:
+ *   - remember window size and position
+ *   - right-click menu for web pages
+ *   - shortcuts, popup windows and right-click menu
+ *   - IPC
+ *   - downloads (live list + saved history)
+ *   - permission prompts (camera, microphone, location, notifications, ...)
+ *   - settings that main-process code needs (the app window is the source of truth)
+ *   - built-in ad and tracker blocker (network level)
+ *   - built-in VPN (routes browser traffic through a server from the list, or your own)
+ *   - tabs saved by the main process (survives any way of closing the window)
+ *   - home screen: stickers, wallpaper and fonts
+ *   - automatic updates (GitHub Releases)
+ */
 const { app, BrowserWindow, Menu, ipcMain, nativeTheme, nativeImage, session, shell, clipboard, screen, net, safeStorage, webContents } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
@@ -358,6 +375,13 @@ const AD_HOSTS = new Set(`doubleclick.net googlesyndication.com googleadservices
   bat.bing.com ads.yahoo.com analytics.yahoo.com ct.pinterest.com tr.snapchat.com pixel.facebook.com adtechus.com
   adbrite.com admob.com ad.gt zemanta.com rlcdn.com tapad.com agkn.com eyeota.com liadm.com id5-sync.com sitescout.com
   stackadapt.com nr-data.net hs-analytics.net`.split(/\s+/).filter(Boolean));
+// host name of a URL without building a URL object (this runs for every single network request)
+function hostOf(url) {
+  const a = url.indexOf('//') + 2, n = url.length;
+  let b = a;
+  while (b < n) { const c = url.charCodeAt(b); if (c === 47 || c === 58 || c === 63 || c === 35) break; b++; }   // / : ? #
+  return url.slice(a, b).toLowerCase();
+}
 const hostCache = new Map();
 function hostBlocked(host) {
   if (hostCache.has(host)) return hostCache.get(host);
@@ -372,9 +396,11 @@ const YT_AD_PATHS = [/^\/pagead\//, /^\/api\/stats\/ads/, /^\/ptracking/];
 function setupAdblock(ses) {
   ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (d, cb) => {
     if (!flags.adblock || d.resourceType === 'mainFrame') return cb({});
-    let u;
-    try { u = new URL(d.url); } catch { return cb({}); }
-    const bad = hostBlocked(u.hostname) || (/(^|\.)youtube\.com$/.test(u.hostname) && YT_AD_PATHS.some((rx) => rx.test(u.pathname)));
+    const h = hostOf(d.url);
+    let bad = hostBlocked(h);
+    if (!bad && (h === 'youtube.com' || h.endsWith('.youtube.com'))) {
+      try { const p = new URL(d.url).pathname; bad = YT_AD_PATHS.some((rx) => rx.test(p)); } catch {}
+    }
     if (bad) blockedCount++;
     cb({ cancel: bad });
   });
@@ -572,7 +598,14 @@ function saveUpload(sub, name, data, ok, maxMB, maxPx) {
   return { file };
 }
 const rm = (f) => { try { fs.unlinkSync(f); } catch {} };
-const dataUrl = (f) => { try { return 'data:' + (FONT_MIME[path.extname(f)] || 'font/ttf') + ';base64,' + fs.readFileSync(f).toString('base64'); } catch { return ''; } };
+const dataUrlCache = new Map();               // a font file never changes once saved, so it is read and encoded only once
+const dataUrl = (f) => {
+  if (dataUrlCache.has(f)) return dataUrlCache.get(f);
+  let d = '';
+  try { d = 'data:' + (FONT_MIME[path.extname(f)] || 'font/ttf') + ';base64,' + fs.readFileSync(f).toString('base64'); } catch {}
+  if (d) { if (dataUrlCache.size > 8) dataUrlCache.clear(); dataUrlCache.set(f, d); }
+  return d;
+};
 function fontView() {
   const f = home.font || {};
   if (f.kind === 'custom') { const c = home.fonts.find((x) => x.family === f.family); const d = c ? dataUrl(c.file) : ''; if (d) return { kind: 'custom', family: f.family, dataUrl: d }; }
@@ -667,11 +700,10 @@ app.whenReady().then(() => {
   ses.setUserAgent(ua);
   app.userAgentFallback = ua;
   const major = (ua.match(/Chrome\/(\d+)/) || [])[1] || '130';
-  ses.webRequest.onBeforeSendHeaders((details, cb) => {
+  const CH_UA = '"Chromium";v="' + major + '", "Not?A_Brand";v="99", "Browsing";v="1"';
+  ses.webRequest.onBeforeSendHeaders({ urls: ['https://*/*'] }, (details, cb) => {
     const h = details.requestHeaders;
-    for (const k of Object.keys(h)) {
-      if (k.toLowerCase() === 'sec-ch-ua') h[k] = '"Chromium";v="' + major + '", "Not?A_Brand";v="99", "Browsing";v="1"';
-    }
+    if (h['sec-ch-ua'] !== undefined) h['sec-ch-ua'] = CH_UA; else if (h['Sec-CH-UA'] !== undefined) h['Sec-CH-UA'] = CH_UA;
     cb({ requestHeaders: h });
   });
   setupDownloads(ses);
