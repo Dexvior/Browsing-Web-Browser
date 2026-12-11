@@ -122,7 +122,13 @@
       return SEARCH + encodeURIComponent(v);
     }
 
-    if (q.get('type') === 'error') {
+    if (q.get('type') === 'account') {
+      // Browsing account screens: loaded only when this page is opened, so the new tab page stays light
+      document.title = 'Browsing account';
+      document.body.classList.add('acct-page');
+      const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = 'css/account.css'; document.head.appendChild(link);
+      const script = document.createElement('script'); script.src = 'js/account.js'; document.body.appendChild(script);
+    } else if (q.get('type') === 'error') {
       const target = q.get('u') || '';
       const code = q.get('d') || '';
       const friendly = {

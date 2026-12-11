@@ -21,6 +21,7 @@ const path = require('path');
 const fs = require('fs');
 const tcp = require('net');
 const { pathToFileURL } = require('url');
+const account = require('./account');
 
 const PARTITION = 'persist:browsing';
 const OVERLAY = {
@@ -712,6 +713,7 @@ app.whenReady().then(() => {
   loadVpn();
   loadHome();
   serversReady = VPN_WIP ? Promise.resolve() : loadServers();
+  account.setup({ app, ipcMain, net, safeStorage, shrink, appDir: __dirname });   // Browsing account (see account.js)
   createWindow();
   setupUpdates();
 });

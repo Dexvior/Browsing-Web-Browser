@@ -47,6 +47,9 @@
       <button class="icon-btn vpn-btn" id="vpnBtn" title="VPN off - click to connect" aria-label="VPN" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path class="shield" d="M12 3l7 3v5c0 4.8-3.2 8.2-7 10-3.8-1.8-7-5.2-7-10V6z"/><path class="tick" d="M9 12l2 2 4-4"/><path class="slash" d="M4 4l16 16"/></svg>
       </button>
+      <button class="icon-btn acct-btn" id="acctBtn" title="Browsing account" aria-label="Browsing account">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.8-3.6 3.8-5.6 7.5-5.6s6.7 2 7.5 5.6"/></svg>
+      </button>
       <button class="icon-btn pen-btn" id="penBtn" title="Theme colour" aria-label="Theme colour" aria-expanded="false">
         <svg viewBox="0 0 24 24"><path d="M14.5 4.5l5 5-9.8 9.8-5.7 1.2 1.2-5.7z"/><path d="M12.6 6.4l5 5"/><path d="M13 21.4c1.4-1.1 2.8-1.1 4.2 0s2.8 1.1 4.2 0"/></svg>
       </button>
@@ -134,6 +137,8 @@
           <div class="srow"><span>Animations</span><div class="seg" id="motionSeg" data-pref="motion" style="width:230px"><button data-value="full">Full</button><button data-value="lite">Lite</button><button data-value="off">Off</button></div></div>
           <div class="srow"><span>Sleep inactive tabs<small>Sleeps sooner when memory use is high</small></span><div class="seg" id="sleepSeg" data-pref="sleep" style="width:260px"><button data-value="0">Off</button><button data-value="5">5 min</button><button data-value="15">15 min</button><button data-value="30">30 min</button></div></div>
           <div class="srow"><span id="memText">Memory in use</span></div>
+          <h3>Account</h3>
+          <div class="srow"><span>Browsing account<small>Profile, friends and more</small></span><button class="pbtn" id="sOpenAcct">Open</button></div>
           <h3>Privacy</h3>
           <div class="srow"><span>Built-in ad blocker<small id="abCount"></small></span><button class="sw" data-pref="adblock" role="switch" aria-checked="true" aria-label="Built-in ad blocker"><i></i></button></div>
           <div class="srow"><span>Privacy and VPN</span><button class="pbtn" id="sOpenPriv">Open</button></div>

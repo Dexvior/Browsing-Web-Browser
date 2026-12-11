@@ -269,3 +269,7 @@ body.fs #app, body.fs #app[data-dock] { grid-template-areas: 'stage' !important;
 .ab-stat { display: flex; align-items: baseline; gap: 8px; padding: 4px 0 2px; }
 .ab-stat b { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; } .ab-stat span { color: var(--muted); }
 .ab-note { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+
+/* Browsing account button */
+.acct-btn { position: relative; }
+.acct-btn.has-req::after { content: ''; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--fg); box-shadow: 0 0 0 2px var(--bg); }

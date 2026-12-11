@@ -52,4 +52,9 @@ if (location.protocol === 'file:' && /\/src\/internal\.html$/.test(location.path
     add: (file) => ipcRenderer.invoke('sticker-add', file),
     remove: (id) => ipcRenderer.invoke('sticker-remove', id),
   });
+  // The Browsing account screens live in the same page (internal.html?type=account).
+  const ACCT = { state: 'state', signUp: 'signup', confirm: 'confirm', signIn: 'signin', signOut: 'signout', recover: 'recover', recoverFinish: 'recover-finish',
+    profileGet: 'profile-get', profileSave: 'profile-save', upload: 'upload', find: 'find', friends: 'friends', friendAdd: 'friend-add',
+    friendRespond: 'friend-respond', friendRemove: 'friend-remove', counts: 'counts', deleteAccount: 'delete' };
+  contextBridge.exposeInMainWorld('browsingAccount', Object.fromEntries(Object.entries(ACCT).map(([name, ch]) => [name, (arg) => ipcRenderer.invoke('acct-' + ch, arg)])));
 }

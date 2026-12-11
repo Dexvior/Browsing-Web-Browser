@@ -1,7 +1,7 @@
 {
   "name": "browsing",
   "productName": "Browsing",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "A minimal monochrome web browser",
   "main": "main.js",
   "author": "Browsing",
@@ -28,6 +28,8 @@
       "main.js",
       "preload.js",
       "guest-preload.js",
+      "account.js",
+      "supabase.json",
       "src/**/*",
       "build/icon.png",
       "servers.json"

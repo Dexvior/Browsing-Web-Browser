@@ -602,6 +602,27 @@ abPop.addEventListener('click', (e) => e.stopPropagation());
 document.addEventListener('click', () => abOpen(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') abOpen(false); });
 
+/* ---------- Browsing account button ---------- */
+const acctBtn = $('acctBtn');
+const ACCOUNT_URL = INTERNAL + '?type=account';
+function openAccount() {
+  const t = tabs.find((x) => (x.sleeping ? x.sleepUrl : x.url).startsWith(ACCOUNT_URL));
+  if (t) activate(t.id); else newTab(ACCOUNT_URL, false);
+}
+async function pollAccount() {              // a dot on the button when someone has sent you a friend request
+  try {
+    const r = await window.browsing.acctCounts();
+    const n = r && r.ok ? r.pending : 0;
+    acctBtn.classList.toggle('has-req', n > 0);
+    acctBtn.title = n > 0 ? 'Browsing account (' + n + ' friend request' + (n > 1 ? 's' : '') + ')' : 'Browsing account';
+  } catch {}
+}
+acctBtn.onclick = openAccount;
+$('sOpenAcct').onclick = () => { openSettings(false); openAccount(); };
+setInterval(() => { if (!document.hidden) pollAccount(); }, 120000);
+window.addEventListener('focus', pollAccount);
+setTimeout(pollAccount, 1500);
+
 /* ---------- Theme reveal (circle grows from where you clicked) ---------- */
 let lastPt = { x: innerWidth - 80, y: 24 };
 document.addEventListener('pointerdown', (e) => { lastPt = { x: e.clientX, y: e.clientY }; }, true);
