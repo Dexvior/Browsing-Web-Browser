@@ -68,10 +68,11 @@ function mountWebview(t, url) {
   wv.setAttribute('src', url);
   t.wv = wv; t.sleeping = false;
   stage.appendChild(wv);
+  setTimeout(trimLive, 400);
   wv.classList.toggle('active', t.id === activeId);
 
   wv.addEventListener('did-start-loading', () => { t.loading = true; sync(); });
-  wv.addEventListener('did-stop-loading', () => { t.loading = false; el.classList.remove('loading'); sync(); });
+  wv.addEventListener('did-stop-loading', () => { t.loading = false; el.classList.remove('loading'); sync(); loads.done(t); });
   wv.addEventListener('did-start-navigation', (e) => {
     if (e.isMainFrame && !e.isInPage) { el.classList.remove('has-ico'); el.classList.toggle('loading', !e.url.startsWith(INTERNAL)); }
   });
@@ -141,12 +142,13 @@ function newTab(url = newtabUrl(), focusBar = url.startsWith(NEWTAB_BASE), opts 
     moveTab(dragId, id, isVertical() ? e.clientY > r.top + r.height / 2 : e.clientX > r.left + r.width / 2);
   });
 
-  if (opts.lazy) {
+  if (opts.lazy || opts.background) {
     // restored tab: no page and no process until you open the tab (saves a lot of memory at startup)
     t.sleeping = true; t.sleepUrl = url; t.lastActive = 0;
     let host = ''; try { host = new URL(url).hostname.replace(/^www\./, ''); } catch {}
     t.title = host || 'New Tab'; renderTitle(t);
     el.classList.add('sleeping');
+    if (opts.background) { t.queued = true; t.lastActive = Date.now(); el.classList.add('queued'); loads.add(t); }   // waits its turn (see the load scheduler)
     saveSession();
     return t;
   }
@@ -189,7 +191,7 @@ function moveTab(from, to, after) {
 function activate(id) {
   activeId = id;
   const cur = tabs.find((t) => t.id === id);
-  if (cur) { cur.lastActive = Date.now(); if (cur.sleeping) wakeTab(cur); }
+  if (cur) { cur.lastActive = Date.now(); if (cur.sleeping) { loads.remove(cur); wakeTab(cur); } }
   tabs.forEach((t) => {
     t.el.classList.toggle('active', t.id === id);
     if (t.wv) t.wv.classList.toggle('active', t.id === id);
@@ -210,6 +212,7 @@ function closeTab(id) {
   if (prefs.saveTabs && (t0.failed || !t0.url.startsWith(INTERNAL))) { closed.push({ u: t0.failed || (t0.sleeping ? t0.sleepUrl : t0.url), t: t0.title, ts: Date.now() }); if (closed.length > 20) closed.shift(); }
   if (tabs.length === 1) { saveSession(true); window.close(); return; }
   const [t] = tabs.splice(i, 1);
+  loads.remove(t);
   if (id === activeId) activate(tabs[Math.min(i, tabs.length - 1)].id);
   flip(() => {
     const r = t.el.getBoundingClientRect(), p = tabsEl.getBoundingClientRect(), s = t.el.style;
@@ -296,7 +299,7 @@ fwdBtn.onclick = goForward;
 reloadBtn.onclick = reload;
 $('newTab').onclick = () => newTab();
 
-urlInput.addEventListener('focus', () => urlInput.select());
+urlInput.addEventListener('focus', () => { urlInput.select(); try { warm(new URL(ENGINES[prefs.engine][1]).origin); } catch {} });
 urlInput.addEventListener('input', buildSugg);
 urlInput.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -356,7 +359,15 @@ window.browsing.onShortcut((name) => {
   if (m) { const i = m[1] === '9' ? tabs.length - 1 : +m[1] - 1; if (tabs[i]) activate(tabs[i].id); return; }
   if (actions[name]) actions[name]();
 });
-window.browsing.onOpenUrl((url) => newTab(url, false, { afterActive: true }));
+let lastOpenAt = 0, lastOpenId = null;
+window.browsing.onOpenUrl((arg) => {
+  const o = typeof arg === 'string' ? { url: arg } : arg || {};
+  if (typeof o.url !== 'string') return;
+  const now = Date.now(), burst = now - lastOpenAt < 1500;     // several pages at once: the first opens in front, the others wait their turn
+  lastOpenAt = now;
+  const t = newTab(o.url, false, { afterActive: !burst, afterId: burst ? lastOpenId : null, background: !!o.background || burst });
+  lastOpenId = t && t.id;
+});
 
 /* ---------- Tab bar docking ---------- */
 const appEl = $('app'), overlay = $('dockOverlay'), grip = $('grip');
@@ -422,7 +433,7 @@ const ENGINES = {
   brave: ['Brave', 'https://search.brave.com/search?q='],
 };
 const SWATCHES = ['#0b3d91', '#5b21b6', '#0f766e', '#15803d', '#b91c1c', '#b45309'];
-const DEFAULTS = { theme: 'dark', color: '#14213d', color2: '#6d28d9', style: 'solid', engine: 'duckduckgo', density: 'normal', motion: 'full', startup: 'restore', saveTabs: true, saveHist: true, saveDl: true, adblock: true, vpnAuto: false, sleep: '15', font: 'Urbanist', v: 2 };
+const DEFAULTS = { theme: 'dark', color: '#14213d', color2: '#6d28d9', style: 'solid', engine: 'duckduckgo', density: 'normal', motion: 'full', startup: 'restore', saveTabs: true, saveHist: true, saveDl: true, adblock: true, vpnAuto: false, sleep: '15', live: '10', font: 'Urbanist', v: 2 };
 let prefs = { ...DEFAULTS };
 const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
@@ -623,6 +634,57 @@ setInterval(() => { if (!document.hidden) pollAccount(); }, 120000);
 window.addEventListener('focus', pollAccount);
 setTimeout(pollAccount, 1500);
 
+/* ---------- Blocked ads panel (what was blocked, where it came from, which page it was on) ---------- */
+const alP = $('adLogPanel'), alList = $('alList'), alSummary = $('alSummary');
+let alTab = 'sources', alTimer = 0, alArm = 0;
+const KINDS = { script: 'script', image: 'image', xhr: 'request', fetch: 'request', subFrame: 'frame', ping: 'tracker', stylesheet: 'style', media: 'video', font: 'font', webSocket: 'socket', other: 'other' };
+const kindOf = (t) => KINDS[t] || t;
+function agoText(ts) { const s = Math.max(0, Math.round((Date.now() - ts) / 1000)); return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; }
+function alRow(main, sub, count) {
+  const row = document.createElement('div'), m = document.createElement('div'), b = document.createElement('b'), s = document.createElement('span');
+  row.className = 'al-row'; m.className = 'al-main'; b.textContent = main; s.textContent = sub;     // names come from the network: text only, never HTML
+  m.append(b, s); row.append(m);
+  if (count != null) { const c = document.createElement('i'); c.textContent = count.toLocaleString(); row.append(c); }
+  return row;
+}
+async function renderAdLog() {
+  let d;
+  try { d = await window.browsing.adLog(); } catch { return; }
+  alSummary.textContent = d.total ? d.total.toLocaleString() + ' blocked since ' + new Date(d.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.' : '';
+  const rows = alTab === 'sources'
+    ? d.top.map((s) => alRow(s.host, (s.pages.length ? 'Seen on ' + s.pages.map((p) => p.page + ' (' + p.count + ')').join(', ') + '. ' : '') + 'Type: ' + s.types.map(kindOf).join(', '), s.count))
+    : d.recent.map((r) => alRow(r.host, (r.page ? 'Blocked on ' + r.page : 'Blocked') + ' - ' + kindOf(r.type) + ' - ' + agoText(r.t)));
+  if (!rows.length) { const n = document.createElement('div'); n.className = 'al-note'; n.textContent = 'Nothing blocked yet. Open a few pages and check back.'; rows.push(n); }
+  alList.replaceChildren(...rows);
+}
+function openAdLog(on) {
+  alP.classList.toggle('on', on);
+  alP.setAttribute('aria-hidden', String(!on));
+  clearInterval(alTimer);
+  if (!on) return;
+  toggleMenu(false); penOpen(false); abOpen(false); openDl(false); openSite(false); openSettings(false); openHist(false); openPriv(false);
+  renderAdLog(); alTimer = setInterval(renderAdLog, 2000);
+}
+$('abLog').onclick = () => openAdLog(true);
+$('alClose').onclick = () => openAdLog(false);
+alP.addEventListener('click', (e) => { if (e.target === alP) openAdLog(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && alP.classList.contains('on')) openAdLog(false); });
+$('alTabs').querySelectorAll('button').forEach((b) => (b.onclick = () => { alTab = b.dataset.value; markSeg($('alTabs'), alTab); renderAdLog(); }));
+markSeg($('alTabs'), alTab);
+$('alClear').onclick = (e) => {
+  const b = e.currentTarget;
+  if (!alArm) { b.textContent = 'Click again to confirm'; alArm = setTimeout(() => { alArm = 0; b.textContent = 'Clear'; }, 3000); return; }
+  clearTimeout(alArm); alArm = 0; b.textContent = 'Clear';
+  window.browsing.adLogClear().then(() => { renderAdLog(); refreshAdCount(); });
+};
+
+/* ---------- Faster loads: open the connection while you are still typing ---------- */
+let warmT = 0;
+function warm(url) {
+  clearTimeout(warmT);
+  warmT = setTimeout(() => { try { window.browsing.preconnect(new URL(url).origin); } catch {} }, 120);
+}
+
 /* ---------- Theme reveal (circle grows from where you clicked) ---------- */
 let lastPt = { x: innerWidth - 80, y: 24 };
 document.addEventListener('pointerdown', (e) => { lastPt = { x: e.clientX, y: e.clientY }; }, true);
@@ -684,6 +746,8 @@ function renderSugg() {
     sugg.appendChild(row);
   });
   sugg.classList.add('on');
+  const lead = sg[si >= 0 ? si : 0];
+  if (lead) { try { warm(lead.kind === 'q' ? new URL(ENGINES[prefs.engine][1]).origin : lead.u); } catch {} }
 }
 function hideSugg() { sugg.classList.remove('on'); si = -1; }
 function pick(s) { hideSugg(); urlInput.blur(); navigate(s.u); }
@@ -1254,12 +1318,53 @@ function setPinned(t, on) {
 }
 function sleepTab(t) {
   if (!t.wv) return;
+  loads.done(t);
   t.sleepUrl = t.failed || t.url;
   try { t.wv.remove(); } catch {}
   t.wv = null; t.sleeping = true; t.audible = false; t.loading = false;
   t.el.classList.remove('audible', 'loading'); t.el.classList.add('sleeping');
 }
-function wakeTab(t) { t.el.classList.remove('sleeping'); mountWebview(t, t.sleepUrl); }
+function wakeTab(t) { t.queued = false; t.el.classList.remove('queued', 'sleeping'); mountWebview(t, t.sleepUrl); }
+
+/* ---------- Load scheduler: background pages load one at a time ---------- */
+// Pages you are looking at always load straight away. Pages opened in the background (Ctrl+click, "Open link in new tab",
+// or several pages opened at once) wait in line and load one after another, so they do not fight over memory,
+// processor and bandwidth with the page you are using.
+function createLoadQueue({ start, valid, max = 1, timeout = 20000, gap = 250, timers = { setTimeout, clearTimeout } }) {
+  const waiting = [], running = new Map();
+  function pump() {
+    while (running.size < max && waiting.length) {
+      const t = waiting.shift();
+      if (!valid(t)) continue;
+      running.set(t, timers.setTimeout(() => done(t), timeout));       // a page that never finishes must not block the line
+      start(t);
+    }
+  }
+  function done(t) {
+    if (!running.has(t)) return;
+    timers.clearTimeout(running.get(t)); running.delete(t);
+    timers.setTimeout(pump, gap);
+  }
+  return {
+    add(t) { if (!waiting.includes(t) && !running.has(t)) { waiting.push(t); pump(); } },
+    remove(t) { const i = waiting.indexOf(t); if (i >= 0) waiting.splice(i, 1); done(t); },
+    done,
+    get waiting() { return waiting.length; },
+    get running() { return running.size; },
+  };
+}
+const loads = createLoadQueue({ start: (t) => { t.lastActive = Date.now(); wakeTab(t); }, valid: (t) => tabs.includes(t) && t.sleeping });
+
+// keep at most N tabs in memory: the ones you have not touched for longest go to sleep
+function trimLive() {
+  const cap = +prefs.live;
+  if (!cap) return;
+  const live = tabs.filter((t) => t.wv);
+  if (live.length <= cap) return;
+  live.filter((t) => t.id !== activeId && !t.audible && !t.loading && !t.url.startsWith(INTERNAL))
+    .sort((a, b) => a.lastActive - b.lastActive).slice(0, live.length - cap).forEach(sleepTab);
+}
+
 setInterval(async () => {
   const mins = +prefs.sleep;
   if (!mins) return;

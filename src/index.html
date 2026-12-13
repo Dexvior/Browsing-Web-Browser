@@ -96,6 +96,7 @@
       <div class="pp-head"><b>Ad blocker</b><button class="sw" data-pref="adblock" role="switch" aria-checked="true" aria-label="Ad blocker"><i></i></button></div>
       <div class="ab-stat"><b id="abPopCount">0</b><span>blocked this session</span></div>
       <p class="ab-note">Applies to pages you open or reload.</p>
+      <button class="pbtn" id="abLog" style="margin-top:12px">What was blocked</button>
     </div>
 
     <div class="settings" id="settings" role="dialog" aria-label="Settings" aria-hidden="true">
@@ -135,6 +136,7 @@
           <div class="srow"><span>Save tab history<small>Remember open tabs and recently closed tabs</small></span><button class="sw" data-pref="saveTabs" role="switch" aria-checked="true" aria-label="Save tab history"><i></i></button></div>
           <h3>Performance</h3>
           <div class="srow"><span>Animations</span><div class="seg" id="motionSeg" data-pref="motion" style="width:230px"><button data-value="full">Full</button><button data-value="lite">Lite</button><button data-value="off">Off</button></div></div>
+          <div class="srow"><span>Tabs kept in memory<small>Your oldest idle tabs sleep when you go over this</small></span><div class="seg" id="liveSeg" data-pref="live" style="width:260px"><button data-value="0">Off</button><button data-value="6">6</button><button data-value="10">10</button><button data-value="16">16</button></div></div>
           <div class="srow"><span>Sleep inactive tabs<small>Sleeps sooner when memory use is high</small></span><div class="seg" id="sleepSeg" data-pref="sleep" style="width:260px"><button data-value="0">Off</button><button data-value="5">5 min</button><button data-value="15">15 min</button><button data-value="30">30 min</button></div></div>
           <div class="srow"><span id="memText">Memory in use</span></div>
           <h3>Account</h3>
@@ -187,6 +189,16 @@
           <div class="h-tools"><div class="seg" id="hTabs" style="width:330px"><button data-value="pages">Pages</button><button data-value="searches">Searches</button><button data-value="closed">Closed</button><button data-value="bookmarks">Bookmarks</button></div><button class="pbtn" id="hClear">Clear all</button></div>
           <input class="fld" id="hq" type="text" spellcheck="false" placeholder="Search history">
           <div id="hList"></div>
+        </div>
+      </div>
+    </div>
+    <div class="settings" id="adLogPanel" role="dialog" aria-label="Blocked ads" aria-hidden="true">
+      <div class="sheet">
+        <div class="sh-head"><h2>Blocked ads</h2><button class="icon-btn" id="alClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+        <div class="sh-body">
+          <div class="h-tools"><div class="seg" id="alTabs" style="width:240px"><button data-value="sources">By source</button><button data-value="recent">Recent</button></div><button class="pbtn" id="alClear">Clear</button></div>
+          <p class="hint" id="alSummary"></p>
+          <div id="alList"></div>
         </div>
       </div>
     </div>

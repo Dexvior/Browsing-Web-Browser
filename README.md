@@ -7,6 +7,7 @@ Minimal monochrome browser built on Electron (Chromium). DuckDuckGo is the defau
 ```
 main.js              window, shortcuts, downloads, permissions, ad blocker, VPN, updates, saved data
 preload.js           the safe bridge between the window and main.js
+adlog.js             the ad blocker's record of what it blocked, and where from
 account.js           Browsing account: sign in, profile, friends (talks to Supabase from the main process)
 supabase.json        your Supabase project URL and public key (empty until you fill it in)
 guest-preload.js     runs inside every web page (Chrome compatibility, ad hiding, home screen bridge)
@@ -33,6 +34,12 @@ logo/                logo files
 ## Browsing account (optional)
 Click the person icon in the toolbar. An account gives you a profile (picture, GIF banner, bio, favourite websites,
 stickers, accent colour) and friends. Browsing works the same without one. Setup is in `SUPABASE-SETUP.md`.
+
+## Ad blocker
+The toolbar button next to reload switches the blocker on or off and opens "What was blocked": each source, the pages it
+appeared on and the kind of request (script, image, tracker and so on). Pages opened in the background (Ctrl+click,
+"Open link in new tab", or several at once) load one at a time to save memory, and the Settings option
+"Tabs kept in memory" puts your oldest idle tabs to sleep.
 
 ## Shortcuts
 Ctrl+T, Ctrl+W, Ctrl+R, Ctrl+L, Ctrl+Tab, Alt+Left, Alt+Right.

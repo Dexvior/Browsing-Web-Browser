@@ -185,10 +185,11 @@
         S.auth.email = r.email; go('code');
       }, el('div', { class: 'a-links' }, el('button', { type: 'button', text: 'I already have an account', onclick: () => go('signin') })));
     } else if (m === 'code') {
-      title = 'Check your email'; sub = 'We sent a code to ' + S.auth.email + '. Enter it below.';
+      title = 'Check your email'; sub = 'We sent a message to ' + S.auth.email + '. If it contains a code, type it below.';
       const [e1, code] = field('Code', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '10' });
       body = form([[e1]], 'Confirm', async () => { if (await run(api.confirm({ email: S.auth.email, code: code.value }))) return afterSignIn(); },
-        el('div', { class: 'a-links' }, el('button', { type: 'button', text: 'Back', onclick: () => go('signin') })));
+        el('div', { class: 'a-links' }, el('button', { type: 'button', text: 'I opened the link in the email: go to Sign in', onclick: () => go('signin') })));
+      body.append(el('p', { class: 'hint', text: 'Got a link instead of a code? Open it. A "page unavailable" screen afterwards is normal and your email is still confirmed. Then come back here and sign in.' }));
     } else if (m === 'recover') {
       title = 'Reset your password'; sub = 'We will email you a code.';
       const [e1, email] = field('Email', { type: 'email', autocomplete: 'email', value: S.auth.email });

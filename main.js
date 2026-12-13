@@ -91,7 +91,7 @@ function showContextMenu(contents, host, p) {
   const nav = contents.navigationHistory || contents;
   const t = [];
   if (p.linkURL) t.push(
-    { label: 'Open link in new tab', click: () => host.send('open-url', p.linkURL) },
+    { label: 'Open link in new tab', click: () => host.send('open-url', { url: p.linkURL, background: true }) },
     { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) },
     { type: 'separator' });
   if (p.mediaType === 'image' && p.srcURL) t.push(
@@ -167,10 +167,10 @@ app.on('web-contents-created', (_, contents) => {
     });
     // Like Chrome, links, target="_blank" and window.open() open a new TAB in this window.
     // Only sign-in / payment popups (see needsRealPopup) stay small real windows, because they must talk back to the page that opened them.
-    contents.setWindowOpenHandler(({ url, features }) => {
+    contents.setWindowOpenHandler(({ url, features, disposition }) => {
       const h = host();
       if (!needsRealPopup(url)) {
-        if (h) h.send('open-url', url);
+        if (h) h.send('open-url', disposition === 'background-tab' ? { url, background: true } : url);
         return { action: 'deny' };
       }
       return {
@@ -364,6 +364,7 @@ ipcMain.on('set-flags', (_, f) => {
 
 /* ---------- built-in ad and tracker blocker (network level) ---------- */
 let blockedCount = 0;
+const adlog = require('./adlog').createAdLog();      // what was blocked, for the "Blocked ads" panel
 const AD_HOSTS = new Set(`doubleclick.net googlesyndication.com googleadservices.com adservice.google.com 2mdn.net
   google-analytics.com stats.g.doubleclick.net adsafeprotected.com moatads.com amazon-adsystem.com adnxs.com adsrvr.org
   rubiconproject.com pubmatic.com openx.net criteo.com criteo.net taboola.com outbrain.com smartadserver.com adform.net
@@ -402,11 +403,39 @@ function setupAdblock(ses) {
     if (!bad && (h === 'youtube.com' || h.endsWith('.youtube.com'))) {
       try { const p = new URL(d.url).pathname; bad = YT_AD_PATHS.some((rx) => rx.test(p)); } catch {}
     }
-    if (bad) blockedCount++;
+    if (bad) {
+      blockedCount++;
+      let page = '';                                         // the page the ad was trying to load on
+      try { page = new URL(d.webContents ? d.webContents.getURL() : d.referrer).hostname.replace(/^www\./, ''); } catch {}
+      adlog.add(h, page, d.resourceType);
+    }
     cb({ cancel: bad });
   });
 }
 ipcMain.handle('adblock-count', () => blockedCount);
+ipcMain.handle('adblock-log', () => adlog.snapshot());
+ipcMain.handle('adblock-log-clear', () => { adlog.clear(); blockedCount = 0; return true; });
+let lastPruned = 0;
+ipcMain.on('ad-pruned', (e, page) => {            // YouTube: ad data was removed from a player response (at most one entry every 2 seconds)
+  const n = Date.now();
+  if (n - lastPruned < 2000) return;
+  lastPruned = n; blockedCount++;
+  adlog.add('YouTube ad data', String(page || 'youtube.com').replace(/^www\./, '').slice(0, 60), 'player data');
+});
+
+/* ---------- faster page loads: open the connection before you press Enter ---------- */
+const warmed = new Map();
+ipcMain.on('preconnect', (e, url) => {
+  try {
+    const u = new URL(String(url));
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return;
+    const n = Date.now();
+    if (n - (warmed.get(u.origin) || 0) < 8000) return;
+    if (warmed.size > 50) warmed.clear();
+    warmed.set(u.origin, n);
+    session.fromPartition(PARTITION).preconnect({ url: u.origin, numSockets: 2 });
+  } catch {}
+});
 
 /* ---------- built-in VPN (routes browser traffic through a server from the list, or your own) ---------- */
 // Work in progress: while true the VPN cannot connect, the server list is not downloaded and nothing touches the network.
