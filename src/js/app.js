@@ -27,6 +27,7 @@
  *   - Privacy and VPN panel
  *   - Site information and permissions
  *   - Bookmarks
+ *   - Sync (bookmarks, settings and open tabs follow your Browsing account)
  *   - Tab menu, mute, pin, sleep
  *   - Memory readout
  *   - Home screen: stickers, wallpaper, fonts
@@ -385,8 +386,10 @@ function markSeg(seg, value) {
 
 function applyDock(d) {
   if (!DOCKS.includes(d)) d = 'top';
+  const wasDock = appEl.dataset.dock;
   appEl.dataset.dock = d;
   try { localStorage.setItem('dock', d); } catch {}
+  if (wasDock !== d && SY.ready && !SY.applying) touchSettings();
   markSeg($('dockSeg'), d);
   moveIndicator(true);
   setTimeout(() => moveIndicator(true), 60);
@@ -433,22 +436,39 @@ const ENGINES = {
   brave: ['Brave', 'https://search.brave.com/search?q='],
 };
 const SWATCHES = ['#0b3d91', '#5b21b6', '#0f766e', '#15803d', '#b91c1c', '#b45309'];
-const DEFAULTS = { theme: 'dark', color: '#14213d', color2: '#6d28d9', style: 'solid', engine: 'duckduckgo', density: 'normal', motion: 'full', startup: 'restore', saveTabs: true, saveHist: true, saveDl: true, adblock: true, vpnAuto: false, sleep: '15', live: '10', font: 'Urbanist', v: 2 };
+const DEFAULTS = { theme: 'dark', color: '#14213d', color2: '#6d28d9', style: 'solid', engine: 'duckduckgo', density: 'normal', motion: 'full', startup: 'restore', saveTabs: true, saveHist: true, saveDl: true, adblock: true, vpnAuto: false, sleep: '15', live: '10', font: 'Urbanist', accent: '', tabW: 'normal', tabShape: 'default', urlW: 'normal', urlShape: 'pill', hide: [], sync: true, syncBm: true, syncSet: true, syncTabs: false, v: 3 };
 let prefs = { ...DEFAULTS };
 const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
 function loadPrefs() {
   try {
     const p = JSON.parse(localStorage.getItem('prefs') || 'null');
-    if (p) { prefs = { ...DEFAULTS, ...p }; if ((p.v || 1) < 2) { prefs.startup = 'restore'; prefs.v = 2; } }
+    if (p) { prefs = { ...DEFAULTS, ...p }; if ((p.v || 1) < 2) prefs.startup = 'restore'; prefs.v = 3; }
     else if (localStorage.getItem('theme') === 'light') prefs.theme = 'light';
   } catch {}
   if (prefs.motion === 'on') prefs.motion = 'full';
   if (!isHex(prefs.color)) prefs.color = DEFAULTS.color;
   if (!isHex(prefs.color2)) prefs.color2 = DEFAULTS.color2;
   if (!ENGINES[prefs.engine]) prefs.engine = 'duckduckgo';
+  const pick = (k, list) => { if (!list.includes(prefs[k])) prefs[k] = DEFAULTS[k]; };
+  pick('tabW', ['narrow', 'normal', 'wide']); pick('tabShape', ['default', 'soft', 'pill']); pick('urlW', ['narrow', 'normal', 'wide']); pick('urlShape', ['pill', 'soft', 'square']);
+  if (prefs.accent !== '' && !isHex(prefs.accent)) prefs.accent = '';
+  prefs.hide = Array.isArray(prefs.hide) ? prefs.hide.filter((x) => HIDEABLE.includes(x)) : [];
+  prefSig = sigOf();
 }
-const savePrefs = () => { try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch {} };
+/* sync bookkeeping (the sync code itself is further down) */
+const SY = { ready: false, applying: false, busy: false, again: false, checked: false, configured: true, signedIn: false, timer: 0, due: 0, retry: 0, last: 0, lastTry: 0, err: '', host: '', dirty: new Set(), devices: [] };
+const SYNC_PREF_KEYS = ['theme', 'color', 'color2', 'style', 'engine', 'density', 'motion', 'startup', 'saveTabs', 'saveHist', 'saveDl', 'adblock', 'sleep', 'live', 'font', 'accent', 'tabW', 'tabShape', 'urlW', 'urlShape', 'hide'];
+const HIDEABLE = ['adBtn', 'dlBtn', 'vpnBtn', 'acctBtn', 'penBtn', 'theme'];
+let syncTs = 0, prefSig = '';
+try { syncTs = Number(localStorage.getItem('syncTs')) || 0; } catch {}
+const sigOf = () => JSON.stringify(SYNC_PREF_KEYS.map((k) => prefs[k]));
+function touchSettings() { syncTs = Date.now(); try { localStorage.setItem('syncTs', String(syncTs)); } catch {} syncSchedule('settings'); }
+const savePrefs = () => {
+  try { localStorage.setItem('prefs', JSON.stringify(prefs)); } catch {}
+  const s = sigOf();
+  if (s !== prefSig) { prefSig = s; if (SY.ready && !SY.applying) touchSettings(); }   // only options that sync count as a change
+};
 
 const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const lum = (h) => {
@@ -496,6 +516,7 @@ function applyPrefs() {
   SEARCH = tpl; engineName = name;
   urlInput.placeholder = 'Search with ' + name + ' or enter an address';
   r.dataset.density = prefs.density; r.dataset.motion = prefs.motion;
+  markSeg($('tabWSeg'), prefs.tabW); markSeg($('tabShapeSeg'), prefs.tabShape); markSeg($('urlWSeg'), prefs.urlW); markSeg($('urlShapeSeg'), prefs.urlShape);
   markSeg($('themeSeg'), prefs.theme); markSeg($('styleSeg'), prefs.style);
   markSeg($('engSeg'), prefs.engine); markSeg($('densSeg'), prefs.density); markSeg($('startSeg'), prefs.startup); markSeg($('motionSeg'), prefs.motion); markSeg($('sleepSeg'), String(prefs.sleep));
   $('customBox').hidden = prefs.theme !== 'custom';
@@ -508,11 +529,11 @@ function applyPrefs() {
   if (fs !== flagsSig) { flagsSig = fs; window.browsing.setFlags(fl); }
   const fsig = prefs.font + '|' + customFonts.join(',');
   if (fsig !== fontSig) { fontSig = fsig; renderFonts(); }
-  applyFont(); renderPen(); renderAd();
+  applyFont(); renderPen(); renderAd(); renderCustom(); renderSync();
   moveIndicator();
 }
 function applyAll() { applyAppearance(); applyPrefs(); }
-const change = (k, v) => { const go = () => { prefs[k] = v; savePrefs(); if (k === 'saveTabs' && !v) { closed.length = 0; try { localStorage.removeItem('session'); } catch {} } applyAll(); }; if (k === 'theme') fx(go); else go(); };
+const change = (k, v) => { const go = () => { prefs[k] = v; savePrefs(); if (k === 'saveTabs' && !v) { closed.length = 0; try { localStorage.removeItem('session'); } catch {} } applyAll(); if (k.startsWith('sync')) { if (k === 'syncTabs') SY.dirty.add('tabs'); setTimeout(() => syncNow(false), 300); } }; if (k === 'theme') fx(go); else go(); };
 
 $('swatches').innerHTML = SWATCHES.map((c) => '<button data-c="' + c + '" style="background:' + c + '" aria-label="Color ' + c + '"></button>').join('');
 $('swatches').onclick = (e) => { const b = e.target.closest('button'); if (b) change('color', b.dataset.c); };
@@ -520,6 +541,32 @@ $('c1').oninput = (e) => liveColor('color', e.target.value);
 $('c2').oninput = (e) => liveColor('color2', e.target.value);
 document.querySelectorAll('.seg[data-pref]').forEach((seg) =>
   seg.querySelectorAll('button').forEach((b) => (b.onclick = () => change(seg.dataset.pref, b.dataset.value))));
+/* Customise: tab width/shape, address bar, accent colour, hidden toolbar buttons */
+const ACCENTS = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#06b6d4'];
+const HIDE_LABELS = { adBtn: 'Ad blocker', dlBtn: 'Downloads', vpnBtn: 'VPN', acctBtn: 'Account', penBtn: 'Theme colour', theme: 'Light / dark switch' };
+$('accSw').innerHTML = ACCENTS.map((c) => '<button data-c="' + c + '" style="background:' + c + '" aria-label="Accent ' + c + '"></button>').join('');
+$('hideChips').innerHTML = HIDEABLE.map((id) => '<button class="chip on" data-id="' + id + '">' + HIDE_LABELS[id] + '</button>').join('');
+function renderCustom() {
+  const r = document.documentElement;
+  r.dataset.tabw = prefs.tabW; r.dataset.tabshape = prefs.tabShape; r.dataset.urlw = prefs.urlW; r.dataset.urlshape = prefs.urlShape;
+  r.dataset.hide = (prefs.hide || []).join(' ');
+  const acc = isHex(prefs.accent);
+  if (acc) r.style.setProperty('--accent', prefs.accent); else r.style.removeProperty('--accent');
+  r.toggleAttribute('data-accent', acc);
+  document.querySelectorAll('#accSw button').forEach((b) => b.classList.toggle('on', acc && b.dataset.c === prefs.accent));
+  if (acc && $('accC').value !== prefs.accent) $('accC').value = prefs.accent;
+  document.querySelectorAll('#hideChips .chip').forEach((b) => b.classList.toggle('on', !(prefs.hide || []).includes(b.dataset.id)));
+  moveIndicator();
+}
+$('accSw').onclick = (e) => { const b = e.target.closest('button'); if (b) change('accent', b.dataset.c); };
+$('accOff').onclick = () => change('accent', '');
+let accT = 0;
+$('accC').oninput = (e) => { prefs.accent = e.target.value; renderCustom(); clearTimeout(accT); accT = setTimeout(savePrefs, 300); };
+$('hideChips').onclick = (e) => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  const id = b.dataset.id, cur = prefs.hide || [];
+  change('hide', cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+};
 $('sClear').onclick = async () => { await window.browsing.clearData(); reload(); };
 $('sReset').onclick = () => { prefs = { ...DEFAULTS }; savePrefs(); applyDock('top'); applyAll(); };
 
@@ -528,7 +575,7 @@ function openSettings(open) {
   toggleMenu(false); penOpen(false); abOpen(false);
   sEl.classList.toggle('on', open);
   sEl.setAttribute('aria-hidden', String(!open));
-  if (open) { openHist(false); openSite(false); openPriv(false); $('sClose').focus(); refreshHome(); startMem(); refreshAdCount(); } else stopMem();
+  if (open) { openHist(false); openSite(false); openPriv(false); $('sClose').focus(); refreshHome(); startMem(); refreshAdCount(); renderSync(); syncCheck(true); } else stopMem();
 }
 $('settingsBtn').onclick = (e) => { e.stopPropagation(); openSettings(true); };
 $('mSettings').onclick = () => openSettings(true);
@@ -831,6 +878,7 @@ function saveSession(now) {
   clearTimeout(sesTimer);
   const run = () => { if (!prefs.saveTabs) window.browsing.sessionClear(); else window.browsing.sessionSave(sessionData()); };
   if (now) run(); else sesTimer = setTimeout(run, 300);
+  if (prefs.syncTabs) syncSchedule('tabs', 20000);
 }
 window.addEventListener('beforeunload', () => { if (prefs.saveTabs && tabs.length) window.browsing.sessionSaveSync(sessionData()); });
 async function restoreSession() {
@@ -1056,6 +1104,8 @@ function renderHist() {
   markSeg($('hTabs'), hTab);
   const q = hq.value.trim().toLowerCase();
   hList.textContent = '';
+  $('hClear').hidden = hq.hidden = hTab === 'devices';
+  if (hTab === 'devices') return renderDevices();
   const text = (x) => (hTab === 'searches' ? x.q : (x.u || '') + ' ' + (x.t || ''));
   const items = histSource().filter((x) => !q || text(x).toLowerCase().includes(q)).slice(0, 300);
   if (!items.length) {
@@ -1079,7 +1129,7 @@ function renderHist() {
       e.stopPropagation();
       const arr = hTab === 'pages' ? bh : hTab === 'searches' ? sh : hTab === 'closed' ? closed : bm;
       arr.splice(arr.indexOf(x), 1);
-      if (hTab === 'bookmarks') saveBm(); else if (hTab === 'closed') saveSession(); else saveBh();
+      if (hTab === 'bookmarks') { bmDrop(x.u); saveBm(); } else if (hTab === 'closed') saveSession(); else saveBh();
       renderHist(); updateStar();
     };
     row.onclick = () => {
@@ -1243,9 +1293,15 @@ document.addEventListener('click', () => openSite(false));
 $('spReset').onclick = () => { window.browsing.permForget(spOrigin); openSite(false); toast('Permissions reset for this site'); };
 
 /* ---------- Bookmarks ---------- */
-let bm = [];
-try { bm = JSON.parse(localStorage.getItem('bm') || '[]'); } catch {}
-const saveBm = () => { try { localStorage.setItem('bm', JSON.stringify(bm.slice(0, 500))); } catch {} };
+let bm = [], bmGone = [];                      // bmGone: bookmarks you removed, so other devices remove them too
+try { bm = JSON.parse(localStorage.getItem('bm') || '[]'); bmGone = JSON.parse(localStorage.getItem('bmGone') || '[]'); } catch {}
+if (!Array.isArray(bm)) bm = [];
+if (!Array.isArray(bmGone)) bmGone = [];
+const saveBm = () => {
+  try { localStorage.setItem('bm', JSON.stringify(bm.slice(0, 500))); localStorage.setItem('bmGone', JSON.stringify(bmGone.slice(0, 300))); } catch {}
+  syncSchedule('bookmarks');
+};
+const bmDrop = (u) => { bmGone = bmGone.filter((g) => g.u !== u); bmGone.unshift({ u, ts: Date.now() }); };
 const curUrl = () => { const t = active(); return t ? t.failed || t.url : ''; };
 function updateStar() {
   const u = curUrl(), ok = /^https?:/.test(u);
@@ -1256,14 +1312,14 @@ function toggleBookmark() {
   const t = active(), u = curUrl();
   if (!t || !/^https?:/.test(u)) return;
   const i = bm.findIndex((b) => b.u === u);
-  if (i >= 0) { bm.splice(i, 1); toast('Bookmark removed'); } else { bm.unshift({ u, t: t.title, ts: Date.now() }); toast('Bookmarked'); }
+  if (i >= 0) { bm.splice(i, 1); bmDrop(u); toast('Bookmark removed'); } else { bmGone = bmGone.filter((g) => g.u !== u); bm.unshift({ u, t: t.title, ts: Date.now() }); toast('Bookmarked'); }
   saveBm(); updateStar();
 }
 starBtn.onclick = toggleBookmark;
 $('mBookmark').onclick = () => { toggleMenu(false); toggleBookmark(); };
 function clearTab() {
   if (hTab === 'closed') { closed.length = 0; saveSession(); }
-  else if (hTab === 'bookmarks') { bm = []; saveBm(); updateStar(); }
+  else if (hTab === 'bookmarks') { bm.forEach((b) => bmDrop(b.u)); bm = []; saveBm(); updateStar(); }
   else clearHistory();
 }
 
@@ -1467,6 +1523,203 @@ $('fontFile').onchange = async (e) => {
 };
 window.browsing.fontsList().then((l) => { customFonts = l; renderFonts(); });
 
+/* ---------- Sync: bookmarks, settings and (optionally) open tabs follow your Browsing account ----------
+ * Everything goes through main.js (account.js there), which holds the login and checks all data coming back.
+ * Bookmarks: merged, newest change wins per address; removals are remembered (bmGone) for 90 days.
+ * Settings: the most recently changed copy wins (syncTs). Tabs: each device keeps its own list; you open
+ * other devices' tabs from History > Devices, they never replace your own tabs. */
+const deviceId = (() => {
+  let d = ''; try { d = localStorage.getItem('deviceId') || ''; } catch {}
+  if (!/^[a-z0-9]{6,24}$/.test(d)) {
+    d = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('deviceId', d); } catch {}
+  }
+  return d;
+})();
+const syncStatus = $('syncStatus'), syncBtn = $('syncNow');
+const timeAgo = (ts) => {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  return s < 45 ? 'just now' : s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago';
+};
+
+function renderSync() {
+  let msg;
+  if (!prefs.sync) msg = 'Sync is off';
+  else if (SY.busy) msg = 'Syncing...';
+  else if (!SY.checked) msg = 'Checking your account...';
+  else if (!SY.configured) msg = 'Accounts are not set up yet';
+  else if (!SY.signedIn) msg = 'Sign in to your Browsing account to start syncing';
+  else if (SY.err) msg = SY.err;
+  else msg = SY.last ? 'Last synced ' + timeAgo(SY.last) : 'Ready to sync';
+  syncStatus.textContent = msg;
+  syncBtn.disabled = SY.busy;
+  syncBtn.textContent = prefs.sync && SY.checked && SY.configured && !SY.signedIn ? 'Sign in' : 'Sync now';
+}
+
+function syncSchedule(kind, delay = 4000) {
+  if (!SY.ready || SY.applying || !prefs.sync) return;
+  SY.dirty.add(kind);
+  const due = Date.now() + delay;
+  if (SY.timer && SY.due <= due) return;                       // an earlier run is already waiting
+  clearTimeout(SY.timer); SY.due = due;
+  SY.timer = setTimeout(() => { SY.timer = 0; syncNow(false); }, delay);
+}
+
+/* bookmarks */
+const bmSig = (o) => JSON.stringify([o.items.map((x) => x.u + '|' + x.ts).sort(), o.gone.map((x) => x.u + '|' + x.ts).sort()]);
+const localBm = () => ({ items: bm.filter((b) => b && typeof b.u === 'string').map((b) => ({ u: b.u, ts: +b.ts || 0 })), gone: bmGone.filter((g) => g && typeof g.u === 'string').map((g) => ({ u: g.u, ts: +g.ts || 0 })) });
+function mergeBookmarks(remote) {
+  const best = new Map();
+  const put = (u, t, ts, gone) => { const c = best.get(u); if (!c || ts > c.ts || (ts === c.ts && gone && !c.gone)) best.set(u, { u, t, ts, gone }); };
+  bm.forEach((b) => { if (b && typeof b.u === 'string') put(b.u, b.t || '', +b.ts || 0, false); });
+  bmGone.forEach((g) => { if (g && typeof g.u === 'string') put(g.u, '', +g.ts || 0, true); });
+  if (remote) { remote.items.forEach((b) => put(b.u, b.t, b.ts, false)); remote.gone.forEach((g) => put(g.u, '', g.ts, true)); }
+  const all = [...best.values()], cutoff = Date.now() - 90 * 864e5;
+  return {
+    items: all.filter((x) => !x.gone).sort((a, b) => b.ts - a.ts).slice(0, 500).map((x) => ({ u: x.u, t: x.t, ts: x.ts })),
+    gone: all.filter((x) => x.gone && x.ts > cutoff).sort((a, b) => b.ts - a.ts).slice(0, 300).map((x) => ({ u: x.u, ts: x.ts })),
+  };
+}
+async function syncBookmarks(rows) {
+  const remote = rows.bookmarks ? rows.bookmarks.data : null;
+  const merged = mergeBookmarks(remote), mSig = bmSig(merged);
+  if (mSig !== bmSig(localBm())) {
+    SY.applying = true;
+    try { bm = merged.items; bmGone = merged.gone; saveBm(); } finally { SY.applying = false; }
+    updateStar();
+    if (hp.classList.contains('on') && hTab === 'bookmarks') renderHist();
+  }
+  if (mSig !== (remote ? bmSig(remote) : '')) {
+    const r = await window.browsing.syncPush({ kind: 'bookmarks', data: merged });
+    if (!r || !r.ok) throw new Error((r && r.error) || 'Could not save your bookmarks.');
+  }
+}
+
+/* settings */
+function localSettings() {
+  const p = {};
+  SYNC_PREF_KEYS.forEach((k) => { if (prefs[k] !== undefined) p[k] = prefs[k]; });
+  return { ts: syncTs, prefs: p, dock: appEl.dataset.dock };
+}
+function applyRemoteSettings(d) {
+  const p = { ...d.prefs };
+  if (p.font && !FONT_LIST.includes(p.font) && !customFonts.includes(p.font)) delete p.font;   // a font this device does not have
+  SY.applying = true;
+  try {
+    Object.assign(prefs, p);
+    prefs.hide = Array.isArray(prefs.hide) ? prefs.hide.filter((x) => HIDEABLE.includes(x)) : [];
+    if (p.saveTabs === false) { closed.length = 0; try { localStorage.removeItem('session'); } catch {} }
+    savePrefs();
+    applyAll();
+    if (DOCKS.includes(d.dock) && d.dock !== appEl.dataset.dock) applyDock(d.dock);
+  } finally { SY.applying = false; }
+  syncTs = d.ts; try { localStorage.setItem('syncTs', String(syncTs)); } catch {}
+}
+async function syncSettings(rows) {
+  const remote = rows.settings && rows.settings.data.ts > 0 ? rows.settings.data : null;
+  if (remote && remote.ts > syncTs) { applyRemoteSettings(remote); return; }     // the account has newer settings
+  if (!remote || syncTs > remote.ts) {                                            // this device has newer settings
+    if (!syncTs) { syncTs = Date.now(); try { localStorage.setItem('syncTs', String(syncTs)); } catch {} }
+    const r = await window.browsing.syncPush({ kind: 'settings', data: localSettings() });
+    if (!r || !r.ok) throw new Error((r && r.error) || 'Could not save your settings.');
+  }
+}
+
+/* open tabs */
+const tabsForSync = () => tabs.map((t) => ({ u: t.failed || (t.sleeping ? t.sleepUrl : t.url) || '', t: t.title || '' })).filter((x) => /^https?:\/\//i.test(x.u)).slice(0, 40);
+async function syncTabRows(rows, dirty) {
+  const all = rows.tabs ? rows.tabs.data.devices : {}, mine = all[deviceId];
+  SY.devices = Object.entries(all).filter(([id]) => id !== deviceId).map(([id, v]) => ({ id, ...v })).sort((a, b) => b.ts - a.ts);
+  let r = null;
+  if (prefs.syncTabs && prefs.saveTabs) {
+    if (dirty.has('tabs') || !mine || Date.now() - mine.ts > 5 * 60e3) r = await window.browsing.syncPush({ kind: 'tabs', device: deviceId, name: SY.host, tabs: tabsForSync() });
+  } else if (mine) r = await window.browsing.syncPush({ kind: 'tabs', device: deviceId, remove: true });   // tab sync was turned off: take this device's tabs off the account
+  if (r && !r.ok) throw new Error(r.error || 'Could not sync your tabs.');
+}
+
+async function syncNow(manual) {
+  clearTimeout(SY.timer); SY.timer = 0;
+  if (!prefs.sync) { if (manual) toast('Turn on sync first.'); return; }
+  if (SY.busy) { SY.again = true; return; }
+  SY.busy = true; SY.lastTry = Date.now(); renderSync();
+  const dirty = new Set(SY.dirty); SY.dirty.clear();
+  let ok = false;
+  try {
+    const st = await window.browsing.acctState();
+    SY.checked = true; SY.configured = !!(st && st.configured); SY.signedIn = !!(st && st.ok && st.signedIn);
+    if (!SY.signedIn) { SY.err = ''; if (manual && SY.configured) toast('Sign in to your Browsing account to sync.', 'Sign in', () => { openSettings(false); openAccount(); }); return; }
+    const pull = await window.browsing.syncPull();
+    if (!pull || !pull.ok) throw new Error((pull && pull.error) || 'Could not sync.');
+    SY.host = pull.host || 'This device';
+    const rows = pull.rows || {};
+    if (prefs.syncBm) await syncBookmarks(rows);
+    if (prefs.syncSet) await syncSettings(rows);
+    await syncTabRows(rows, dirty);
+    SY.last = Date.now(); SY.err = ''; ok = true;
+    clearTimeout(SY.retry);
+    if (manual) toast('Synced');
+  } catch (e) {
+    SY.err = String((e && e.message) || 'Could not sync.').slice(0, 120);
+    if (manual) toast(SY.err);
+    else { clearTimeout(SY.retry); SY.retry = setTimeout(() => syncNow(false), 60000); }
+  } finally {
+    SY.busy = false;
+    if (!ok) dirty.forEach((k) => SY.dirty.add(k));
+    renderSync();
+    if (hp.classList.contains('on') && hTab === 'devices') renderHist();
+    if (SY.again) { SY.again = false; setTimeout(() => syncNow(false), 500); }
+  }
+}
+
+async function syncCheck(force) {                              // is the person signed in now? then sync (also catches signing in on the account page)
+  if (!prefs.sync || SY.busy || (document.hidden && !force)) return;
+  let st; try { st = await window.browsing.acctState(); } catch { return; }
+  const was = SY.signedIn, now = !!(st && st.ok && st.signedIn);
+  SY.checked = true; SY.configured = !!(st && st.configured); SY.signedIn = now;
+  if (now && (!was || (Date.now() - SY.last > 5 * 60e3 && Date.now() - SY.lastTry > 60e3))) syncNow(false); else renderSync();
+}
+function syncStart() {
+  SY.ready = true; prefSig = sigOf();
+  setTimeout(() => syncCheck(true), 2500);
+  setInterval(() => syncCheck(false), 30000);
+  window.addEventListener('focus', () => syncCheck(false));
+  window.addEventListener('online', () => syncCheck(true));
+}
+syncBtn.onclick = () => {
+  if (prefs.sync && SY.checked && SY.configured && !SY.signedIn) { openSettings(false); openAccount(); } else syncNow(true);
+};
+$('syncDevices').onclick = () => { hTab = 'devices'; openSettings(false); openHist(true); };
+
+/* History > Devices: the tabs open on your other devices */
+function renderDevices() {
+  const note = (text, label, fn) => {
+    const e = document.createElement('div'); e.className = 'h-empty'; e.textContent = text;
+    if (label) { const b = document.createElement('button'); b.className = 'pbtn'; b.textContent = label; b.onclick = fn; e.append(document.createElement('br'), b); }
+    hList.appendChild(e);
+  };
+  if (!prefs.sync || !prefs.syncTabs) return note('Tab sync is off. Turn on "Open tabs" under Sync in Settings to see the tabs open on your other devices.', 'Open settings', () => { openHist(false); openSettings(true); });
+  if (SY.checked && SY.configured && !SY.signedIn) return note('Sign in to your Browsing account to see tabs from your other devices.', 'Open account', () => { openHist(false); openAccount(); });
+  if (!SY.devices.length) return note('No other devices yet. Turn on "Open tabs" sync on your other devices too.', 'Sync now', () => syncNow(true));
+  SY.devices.forEach((dev) => {
+    const head = document.createElement('div'); head.className = 'h-day'; head.textContent = dev.name + ' · ' + timeAgo(dev.ts);
+    if (dev.tabs.length) {
+      const all = document.createElement('button'); all.className = 'pbtn sm'; all.textContent = 'Open all';
+      all.onclick = () => { openHist(false); dev.tabs.forEach((x, i) => (i ? newTab(x.u, false, { background: true }) : newTab(x.u, false))); };
+      head.appendChild(all);
+    }
+    hList.appendChild(head);
+    if (!dev.tabs.length) { const e = document.createElement('div'); e.className = 'h-empty'; e.textContent = 'No tabs open'; hList.appendChild(e); }
+    dev.tabs.forEach((x) => {
+      let host = x.u; try { host = new URL(x.u).hostname; } catch {}
+      const row = document.createElement('div'), t = document.createElement('div'), b = document.createElement('b'), sp = document.createElement('span');
+      row.className = 'h-row'; t.className = 'h-t'; row.title = x.u; b.textContent = x.t || host; sp.textContent = host;
+      t.append(b, sp); row.appendChild(t);
+      row.onclick = () => { openHist(false); newTab(x.u, false); };
+      hList.appendChild(row);
+    });
+  });
+}
+
 /* ---------- Start ---------- */
 loadPrefs();
 applyAll();
@@ -1474,3 +1727,4 @@ let savedDock = 'top';
 try { savedDock = localStorage.getItem('dock') || 'top'; } catch {}
 applyDock(savedDock);
 restoreSession();
+syncStart();

@@ -2,7 +2,7 @@
 /* Custom theme: the chrome (tabs + toolbar) can be a solid color or a gradient */
 #app { background: var(--chrome, var(--bg)); }
 html[data-custom] .tabbar, html[data-custom] .toolbar { background: transparent; }
-html[data-density='compact'] .tab { flex-basis: 140px; font-size: 13px; }
+html[data-density='compact'] .tab { font-size: 13px; }
 html[data-density='compact'] #app[data-dock='left'] .tab, html[data-density='compact'] #app[data-dock='right'] .tab { height: 30px; }
 html[data-motion='off'] *, html[data-motion='off'] *::before, html[data-motion='off'] *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 

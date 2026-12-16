@@ -287,3 +287,41 @@ body.fs #app, body.fs #app[data-dock] { grid-template-areas: 'stage' !important;
 .al-main span { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .al-row i { flex: none; min-width: 34px; padding: 2px 10px; border: 1px solid var(--border); border-radius: 12px; font-size: 12px; font-style: normal; font-weight: 600; text-align: center; }
 .al-note { padding: 26px 8px; color: var(--muted); text-align: center; }
+
+/* v1.9.4: tab width fix, customisation, sync
+   Tabs now have a definite width (--tab-w). Before, a tab only had a flex-basis of 200px, so the width of the whole tab strip
+   (and where the + button sits) depended on how the browser measured the page titles. A fixed width removes that dependency. */
+:root { --tab-w: 200px; }
+html[data-tabw='narrow'] { --tab-w: 150px; }
+html[data-tabw='wide'] { --tab-w: 260px; }
+html[data-density='compact'][data-tabw='normal'] { --tab-w: 140px; }   /* "Compact" tab size still gives narrower tabs unless you pick a width */
+.tab { flex: 0 1 var(--tab-w); width: var(--tab-w); }
+.tab.pinned { width: 44px; }
+#app[data-dock='left'] .tab, #app[data-dock='right'] .tab, #app[data-dock='left'] .tab.pinned, #app[data-dock='right'] .tab.pinned { width: 100%; }
+
+/* accent colour (optional): active tab line, loading bar, switches, address bar outline */
+.indicator { background: var(--accent, var(--fg)); }
+.progress::after { background: var(--accent, var(--fg)); }
+.urlwrap:focus-within { border-color: var(--accent, var(--fg)); }
+.sw[aria-checked='true'] { background: var(--accent, var(--fg)); border-color: var(--accent, var(--fg)); }
+html[data-accent] .sw[aria-checked='true'] i { background: #fff; }
+
+/* tab shape */
+html[data-tabshape='soft'] .tab { border-radius: 10px 10px 0 0; }
+html[data-tabshape='soft'] #app[data-dock='bottom'] .tab { border-radius: 0 0 10px 10px; }
+html[data-tabshape='soft'] #app[data-dock='left'] .tab, html[data-tabshape='soft'] #app[data-dock='right'] .tab { border-radius: 10px; }
+html[data-tabshape='pill'] .tab, html[data-tabshape='pill'] #app[data-dock] .tab { border-radius: 18px; }
+
+/* address bar width and shape (it still grows when you click it) */
+html[data-urlw='narrow'] .urlwrap:not(:focus-within) { max-width: 380px; }
+html[data-urlw='wide'] .urlwrap:not(:focus-within) { max-width: 760px; }
+html[data-urlshape='soft'] .urlwrap { border-radius: 9px; }
+html[data-urlshape='square'] .urlwrap { border-radius: 2px; }
+
+/* toolbar buttons you chose to hide */
+html[data-hide~='adBtn'] #adBtn, html[data-hide~='dlBtn'] #dlBtn, html[data-hide~='vpnBtn'] #vpnBtn,
+html[data-hide~='acctBtn'] #acctBtn, html[data-hide~='penBtn'] #penBtn, html[data-hide~='theme'] #theme { display: none !important; }
+
+/* tabs from other devices (history panel) */
+.h-day .pbtn { float: right; margin: -4px 0 0 8px; text-transform: none; letter-spacing: 0; }
+.h-empty .pbtn { margin-top: 12px; }

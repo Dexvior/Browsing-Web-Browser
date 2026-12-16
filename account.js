@@ -14,6 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const { pathToFileURL } = require('url');
 
 function setup({ app, ipcMain, net, safeStorage, shrink, appDir }) {
@@ -318,6 +319,76 @@ function setup({ app, ipcMain, net, safeStorage, shrink, appDir }) {
     const id = Number(o && o.id);
     if (!Number.isInteger(id) || id < 1) return bad('Unknown friend.');
     await authed('DELETE', R('/friendships?id=eq.' + id));
+    return { ok: true };
+  });
+
+  /* ---------- sync: bookmarks, settings and open tabs (the sync_data table, your own rows only) ---------- */
+  const SYNC_KINDS = ['bookmarks', 'settings', 'tabs'];
+  const SYNC_ID = /^[a-z0-9]{6,24}$/;
+  const SYNC_MAX = 1000000;
+  const SYNC_ENUM = {
+    theme: ['dark', 'light', 'custom'], style: ['solid', 'gradient'], engine: ['duckduckgo', 'google', 'bing', 'brave'],
+    density: ['compact', 'normal'], motion: ['full', 'lite', 'off'], startup: ['new', 'restore'], sleep: ['0', '5', '15', '30'], live: ['0', '6', '10', '16'],
+    tabW: ['narrow', 'normal', 'wide'], tabShape: ['default', 'soft', 'pill'], urlW: ['narrow', 'normal', 'wide'], urlShape: ['pill', 'soft', 'square'],
+  };
+  const SYNC_BOOL = ['saveTabs', 'saveHist', 'saveDl', 'adblock'];
+  const SYNC_HIDE = ['adBtn', 'dlBtn', 'vpnBtn', 'acctBtn', 'penBtn', 'theme'];
+  const hex6 = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+  const syncUrl = (u) => { const s = String(u || '').trim(); if (s.length > 1500 || !/^https?:\/\//i.test(s)) return ''; try { new URL(s); return s; } catch { return ''; } };   // kept exactly as typed so both devices agree
+  const arr = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
+  const stamp = (v) => num(v, 0, 4102444800000, 0);
+  function cleanSync(kind, d) {                                    // everything from the server is treated as untrusted
+    d = d && typeof d === 'object' ? d : {};
+    if (kind === 'bookmarks') {
+      return {
+        items: arr(d.items, 500).map((b) => ({ u: syncUrl(b && b.u), t: String((b && b.t) || '').slice(0, 200), ts: stamp(b && b.ts) })).filter((b) => b.u),
+        gone: arr(d.gone, 300).map((g) => ({ u: syncUrl(g && g.u), ts: stamp(g && g.ts) })).filter((g) => g.u),
+      };
+    }
+    if (kind === 'settings') {
+      const p = d.prefs && typeof d.prefs === 'object' ? d.prefs : {}, out = {};
+      Object.keys(SYNC_ENUM).forEach((k) => { if (p[k] !== undefined && SYNC_ENUM[k].includes(String(p[k]))) out[k] = String(p[k]); });
+      SYNC_BOOL.forEach((k) => { if (typeof p[k] === 'boolean') out[k] = p[k]; });
+      ['color', 'color2'].forEach((k) => { if (hex6(p[k])) out[k] = p[k]; });
+      if (p.accent === '' || hex6(p.accent)) out.accent = p.accent;
+      if (typeof p.font === 'string' && p.font.length <= 60 && !/["'\\<>{};]/.test(p.font)) out.font = p.font;
+      if (Array.isArray(p.hide)) out.hide = [...new Set(p.hide.filter((x) => SYNC_HIDE.includes(x)))];
+      return { ts: stamp(d.ts), prefs: out, dock: ['top', 'bottom', 'left', 'right'].includes(d.dock) ? d.dock : 'top' };
+    }
+    const src = d.devices && typeof d.devices === 'object' ? d.devices : {}, devices = {};
+    Object.keys(src).filter((k) => SYNC_ID.test(k)).slice(0, 10).forEach((k) => {
+      const v = src[k] || {};
+      devices[k] = { name: String(v.name || 'Device').slice(0, 40), ts: stamp(v.ts), tabs: arr(v.tabs, 40).map((x) => ({ u: syncUrl(x && x.u), t: String((x && x.t) || '').slice(0, 200) })).filter((x) => x.u) };
+    });
+    return { devices };
+  }
+
+  handle('sync-pull', async () => {
+    if (!sess) return bad('Sign in first.');
+    const rows = (await authed('GET', R('/sync_data?select=kind,data'))) || [];
+    const out = {};
+    rows.forEach((r) => { if (r && SYNC_KINDS.includes(r.kind)) out[r.kind] = { data: cleanSync(r.kind, r.data) }; });
+    return { ok: true, rows: out, host: String(os.hostname() || 'This device').slice(0, 40) };
+  });
+
+  handle('sync-push', async (o) => {
+    if (!sess) return bad('Sign in first.');
+    o = o || {};
+    const kind = o.kind;
+    if (!SYNC_KINDS.includes(kind)) return bad('Unknown sync type.');
+    let data;
+    if (kind === 'tabs') {                                         // all devices share one row: only this device's part is changed
+      const dev = String(o.device || '');
+      if (!SYNC_ID.test(dev)) return bad('Unknown device.');
+      const rows = await authed('GET', R('/sync_data?select=data&kind=eq.tabs'));
+      const devices = cleanSync('tabs', rows && rows[0] && rows[0].data).devices;
+      if (o.remove) delete devices[dev];
+      else devices[dev] = { name: String(o.name || os.hostname() || 'This device').slice(0, 40), ts: Date.now(), tabs: o.tabs };
+      const keep = Object.entries(devices).filter(([id, v]) => id === dev || !v.ts || Date.now() - v.ts < 60 * 864e5).sort((a, b) => b[1].ts - a[1].ts).slice(0, 10);
+      data = cleanSync('tabs', { devices: Object.fromEntries(keep) });
+    } else data = cleanSync(kind, o.data);
+    if (JSON.stringify(data).length > SYNC_MAX) return bad('That is too much data to sync.');
+    await authed('POST', R('/sync_data?on_conflict=user_id,kind'), { body: { user_id: sess.user.id, kind, data }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
     return { ok: true };
   });
 
